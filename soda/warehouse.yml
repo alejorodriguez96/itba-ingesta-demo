@@ -1,0 +1,12 @@
+# Conexión de Soda al warehouse. ${env.X} se resuelve desde el entorno: las credenciales no quedan
+# en el repo. Dentro de docker compose las define el servicio ingesta; desde la máquina, exportarlas
+# apuntando a localhost:5435.
+type: postgres
+name: warehouse
+connection:
+  host: ${env.WAREHOUSE_HOST}
+  port: ${env.WAREHOUSE_PORT}
+  database: ${env.WAREHOUSE_DB}
+  user: ${env.WAREHOUSE_USER}
+  password: ${env.WAREHOUSE_PASSWORD}
+  sslmode: disable

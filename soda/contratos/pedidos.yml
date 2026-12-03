@@ -1,0 +1,123 @@
+# Contrato de datos de los pedidos en la capa raw (Soda Core v4).
+#
+# Es el mismo contrato que src/validacion.py (Pydantic, fila por fila en la ingesta) y que
+# src/calidad.py (pandas, sobre la tabla ya cargada), pero declarado en YAML y ejecutado como SQL
+# dentro del warehouse: los datos no salen de la base.
+#
+# Severidad: cada threshold falla por defecto (level: fail). Con `level: warn` solo avisa, y con
+# `additional` se le suma un segundo umbral al mismo control: así se arma el "warn / error" de calidad.py.
+#
+# Uso (exit code 0 = ok, 1 = algún check falló, 2 = solo avisos, 3 = error de ejecución):
+#   docker compose run --rm ingesta soda contract verify -ds soda/warehouse.yml -c soda/contratos/pedidos.yml
+#   ... --set TABLA=pedidos_cdc        # el mismo contrato sobre otra tabla
+
+dataset: warehouse/lake/raw/${var.TABLA}   # data source / base / schema / tabla
+description: Pedidos de la tienda ingeridos desde tienda.pedidos (fuente operacional).
+
+variables:
+  TABLA:
+    default: pedidos_incremental
+
+columns:
+  - name: id
+    data_type: integer
+    checks:
+      - missing:                       # threshold por defecto: 0 filas
+      - duplicate:                     # Unicidad (id_unico en calidad.py)
+
+  - name: cliente
+    data_type: text
+    checks:
+      - missing:                       # Completitud (pct_cliente_vacio)
+          missing_format:
+            name: vacío o solo espacios
+            regex: '^\s*$'
+          threshold:
+            metric: percent
+            must_be_less_than_or_equal: 5      # más de 5 %: falla
+            additional:
+              must_be: 0                       # algún vacío: avisa
+              level: warn
+
+  - name: producto
+    data_type: text
+    checks:
+      - missing:
+          missing_values: ['']
+
+  - name: monto
+    data_type: numeric
+    checks:
+      - missing:
+      - invalid:                       # Validez (monto_positivo)
+          valid_min: 0.01
+          threshold:
+            must_be_less_than_or_equal: 10
+            additional:
+              must_be: 0
+              level: warn
+
+  - name: estado
+    data_type: text
+    checks:
+      - invalid:                       # Validez (estado_valido): el Literal de Pydantic
+          valid_values: [nuevo, pagado, enviado, entregado, cancelado]
+          threshold:
+            must_be_less_than_or_equal: 10
+            additional:
+              must_be: 0
+              level: warn
+
+  - name: creado_en
+    data_type: timestamptz
+    checks:
+      - missing:
+
+  - name: actualizado_en
+    data_type: timestamptz
+    checks:
+      - missing:
+
+  - name: _ingestado_en
+    data_type: timestamptz
+
+checks:
+  # Esquema: las columnas de arriba tienen que existir con esos tipos. Se permiten columnas de más
+  # (_lsn en pedidos_cdc, o "canal" si la fuente evoluciona) pero no que falte o cambie una.
+  - schema:
+      allow_extra_columns: true
+
+  # Completitud (volumen): menos de 150 filas avisa, una tabla vacía falla.
+  - row_count:
+      threshold:
+        must_be_greater_than: 0
+        additional:
+          must_be_greater_than_or_equal: 150
+          level: warn
+
+  # Frescura: minutos desde la última carga.
+  - freshness:
+      column: _ingestado_en
+      threshold:
+        unit: minute
+        must_be_less_than_or_equal: 1440     # un día sin cargar: falla
+        additional:
+          must_be_less_than_or_equal: 60     # más de una hora: avisa
+          level: warn
+
+  # Consistencia entre columnas: una regla de negocio como expresión SQL.
+  - failed_rows:
+      name: actualizado_en no puede ser anterior a creado_en
+      expression: actualizado_en < creado_en
+
+  # Una métrica con SQL propio: lo que cayó en cuarentena en las últimas 24 h.
+  - metric:
+      name: registros en cuarentena (24 h)
+      query: |
+        SELECT count(*) FROM raw.cuarentena
+        WHERE _ingestado_en > now() - interval '24 hours'
+      threshold:
+        must_be_less_than_or_equal: 50
+        additional:
+          must_be: 0
+          level: warn

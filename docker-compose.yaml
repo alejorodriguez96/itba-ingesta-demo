@@ -39,8 +39,16 @@ services:
     environment:
       FUENTE_URL: postgresql://app:app@fuente:5432/tienda
       WAREHOUSE_URL: postgresql://etl:etl@warehouse:5432/lake
+      # Lo mismo, por partes, para Soda (soda/warehouse.yml)
+      WAREHOUSE_HOST: warehouse
+      WAREHOUSE_PORT: "5432"
+      WAREHOUSE_DB: lake
+      WAREHOUSE_USER: etl
+      WAREHOUSE_PASSWORD: etl
+      SODA_CORE_TELEMETRY_ENABLED: "false"   # Soda manda telemetría de uso por defecto
     volumes:
       - ./src:/app/src       # editar el código sin reconstruir la imagen
+      - ./soda:/app/soda     # idem para los contratos
     depends_on:
       fuente:
         condition: service_healthy
