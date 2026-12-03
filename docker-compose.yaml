@@ -1,0 +1,52 @@
+# Clase 11: ingesta (full, incremental, CDC) y calidad en la ingesta.
+services:
+  fuente:                    # base OPERACIONAL de la tienda (OLTP)
+    image: postgres:16
+    command: ["postgres", "-c", "wal_level=logical"]   # necesario para CDC por log
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: tienda
+    ports:
+      - "5434:5432"
+    volumes:
+      - fuente-db:/var/lib/postgresql/data
+      - ./fuente/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "app", "-d", "tienda"]
+      interval: 5s
+      retries: 10
+
+  warehouse:                 # destino: capa raw
+    image: postgres:16
+    environment:
+      POSTGRES_USER: etl
+      POSTGRES_PASSWORD: etl
+      POSTGRES_DB: lake
+    ports:
+      - "5435:5432"
+    volumes:
+      - warehouse-db:/var/lib/postgresql/data
+      - ./warehouse/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "etl", "-d", "lake"]
+      interval: 5s
+      retries: 10
+
+  ingesta:                   # los scripts: docker compose run --rm ingesta python src/<script>.py
+    build: .
+    profiles: ["cli"]
+    environment:
+      FUENTE_URL: postgresql://app:app@fuente:5432/tienda
+      WAREHOUSE_URL: postgresql://etl:etl@warehouse:5432/lake
+    volumes:
+      - ./src:/app/src       # editar el código sin reconstruir la imagen
+    depends_on:
+      fuente:
+        condition: service_healthy
+      warehouse:
+        condition: service_healthy
+
+volumes:
+  fuente-db:
+  warehouse-db:
